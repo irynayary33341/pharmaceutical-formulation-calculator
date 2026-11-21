@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
+import re
 
 from io import BytesIO
 excel_buffer = BytesIO()
@@ -330,34 +331,120 @@ if mode_anal == 'Formulation Calculations':
     
         
     elif mode == "API & Filler Correction":
-        total_API_kg = st.number_input("Enter the initial API weight (kg):", min_value=0.01, value=1.0, step=0.1, key="total_API_kg")
-        assay = st.number_input( "Assay (%):", min_value=00.01,max_value=115.0, value=90.0)
-        moisture = st.number_input(
-            "Moisture (%):",
-            min_value=0.0,
-            max_value=99.99,
-            value=1.5)
-        assay_corrected = min(assay, 100)
-        if assay > 100:
-            st.warning("Assay exceeds 100%. The calculation uses 100%.")
-        dry_basis = (total_API_kg * 100 * 100)/(assay_corrected * (100 - moisture))
-        st.write(f"API mass adjusted to 100% dry basis (kg): {dry_basis:.4f}")
-        filler_initial = st.number_input("Enter the initial filler weight (kg):", min_value=0.01, value=1.0, step=0.1, key="filler_initial")
-        difference_API = dry_basis - total_API_kg
-        filler_mass_adjustment = filler_initial - difference_API
-        st.write(f"Adjusted Filler Mass (kg): {filler_mass_adjustment:.4f}")
+        
+        mode_of_prep = st.radio("Select form", ["Liquid Dosage Forms", "Solid Dosage Forms"])
+        if mode_of_prep == "Solid Dosage Forms": 
+            total_API_kg = st.number_input("Enter the initial API weight (kg):", min_value=0.01, value=1.0, step=0.1, key="total_API_kg")
+            assay = st.number_input( "Assay (%):", min_value=00.01,max_value=115.0, value=90.0)
+            moisture = st.number_input(
+                "Moisture (%):",
+                min_value=0.0,
+                max_value=99.99,
+                value=1.5)
+            assay_corrected = min(assay, 100)
+            if assay > 100:
+                st.warning("Assay exceeds 100%. The calculation uses 100%.")
+            dry_basis = (total_API_kg * 100 * 100)/(assay_corrected * (100 - moisture))
+            st.write(f"API mass adjusted to 100% dry basis (kg): {dry_basis:.4f}")
+            filler_initial = st.number_input("Enter the initial filler weight (kg):", min_value=0.01, value=1.0, step=0.1, key="filler_initial")
+            difference_API = dry_basis - total_API_kg
+            filler_mass_adjustment = filler_initial - difference_API
+            st.write(f"Adjusted Filler Mass (kg): {filler_mass_adjustment:.4f}")
+
+        elif mode_of_prep == "Liquid Dosage Forms":
+            concentration = st.number_input("API concentration (mg/mL):", min_value=0.0001, value=1.0, step= 0.0001, key="total_API")
+
+            assay = st.number_input( "Assay (%):", min_value=00.01,max_value=115.0, value=90.0)
+            
+            assay_corrected = min(assay, 100) 
+
+            volume = st.number_input("Enter the initial volume (ml):", min_value=0.0001, value=1.0, step= 0.0001, key="total_ml")
+
+            assay_basis = st.selectbox(
+                "Assay calculation basis:",
+                ["Anhydrous basis", "As-is basis", "Dried basis"]
+            )
+
+            if assay_basis == "Anhydrous basis":
+                correction_percent = st.number_input(
+                    "Water content (%):",
+                    min_value=0.0,
+                    max_value=99.99,
+                    value=1.5,
+                    key="api_water"
+                )
+
+
+            elif assay_basis == "Dried basis":
+                correction_percent = st.number_input(
+                    "Loss on Drying (LOD, %):",
+                    min_value=0.0,
+                    max_value=99.99,
+                    value=1.5,
+                    key="api_lod"
+                )
+
+            else:
+                correction_percent = 0.0
+
+
+            # Theoretical API mass (g)
+            total_API_conc = concentration * volume / 1000
+
+            # Assay correction
+            corrected_API_mass = total_API_conc * 100 / assay
+
+            # Water content / LOD correction
+            if assay_basis != "As-is basis":
+                corrected_API_mass *= 100 / (100 - correction_percent)
+
+               
+
+
+            st.write(
+                f"Theoretical API mass: {total_API_conc:.4f} g"
+            )
+
+            st.write(
+                f"Corrected API mass: {corrected_API_mass:.4f} g"
+            )
+
+
+
+
 
 if mode_anal == 'Data Analysis':
     mode_data = st.radio("Select option",
-    ['Descriptive Statistics'])
+    ['Descriptive Statistics', 'Specification Compliance Analysis'])
     if mode_data == "Descriptive Statistics":
         st.info("CSV must contain two header rows")
         uploaded_file = st.file_uploader("Upload experimental data", type = ["csv"])
 
         analysis_mode = st.radio("Analysis mode", ["Single series", "Maltiple Series", "Relationship Analysis", "Correlation Matrix"])
         if uploaded_file is not None:
-            df = pd.read_csv(uploaded_file, sep = ';',  decimal=",", header=[0, 1])
+            try:
+                df = pd.read_csv(
+                    uploaded_file,
+                    sep=';',
+                    decimal=',',
+                    header=[0, 1]
+                )
+
+            except UnicodeDecodeError:
+                st.warning(
+                    "Unable to read CSV file. "
+                    "Please check the file encoding (UTF-8 required)."
+                )
+                st.stop()
+
+            except pd.errors.ParserError:
+                st.warning(
+                    "Invalid CSV structure. "
+                    "Please check the file format and header rows."
+                )
+                st.stop()
             st.dataframe(df)
+
 
             if analysis_mode == "Single series":
                 numeric_columns = df.select_dtypes(include="number").columns
@@ -826,17 +913,564 @@ if mode_anal == 'Data Analysis':
                     ax.set_yticklabels(labels, rotation=0)
 
                     st.pyplot(fig)
-                    
 
+    if mode_data == "Specification Compliance Analysis":
+        import re
+        from hashlib import sha256
+        from io import BytesIO
 
+        language = st.radio(
+            "Language / Мова",
+            ["English", "Українська"],
+            horizontal=True,
+            key="spec_language",
+        )
 
+        ukrainian = {
+            "Specification Compliance Analysis": "Аналіз відповідності специфікації",
+            "Upload experimental data": "Завантажте експериментальні дані",
+            "Unable to read the CSV file. Check its encoding and structure.": "Не вдалося прочитати CSV-файл. Перевірте кодування та структуру.",
+            "Select parameter column": "Оберіть стовпець показників",
+            "Select acceptance criteria column": "Оберіть стовпець критеріїв прийнятності",
+            "Select result column": "Оберіть стовпець результатів",
+            "Select a parameter": "Оберіть показник",
+            "Select a column": "Оберіть стовпець",
+            "Select a result": "Оберіть результат",
+            "Parameter": "Показник",
+            "Specification": "Специфікація",
+            "Result": "Результат",
+            "Status": "Статус",
+            "Pass": "Відповідає",
+            "Fail": "Не відповідає",
+            "Not evaluated": "Не оцінено",
+            "Specification Compliance Assessment": "Оцінка відповідності специфікації",
+            "Risk Assessment": "Оцінка ризиків",
+            "No parameters found in the specification assessment.": "У таблиці відповідності немає показників.",
+            "Add a Risk Scenario": "Додати сценарій ризику",
+            "Scenario Condition": "Умова сценарію",
+            "Add a Potential Consequence": "Додати можливий наслідок",
+            "Potential Consequence": "Можливий наслідок",
+            "Scenario": "Сценарій",
+            "Operator": "Оператор",
+            "Category": "Категорія",
+            "Threshold": "Поріг",
+            "Unit": "Одиниця вимірювання",
+            "Severity (S)": "Тяжкість (S)",
+            "Probability (P)": "Ймовірність (P)",
+            "Risk Level": "Рівень ризику",
+            "Rationale": "Обґрунтування",
+            "Select a rating": "Оберіть оцінку",
+            "Rationale for the threshold, consequence, and ratings": "Обґрунтування порога, наслідку та оцінок",
+            "Add Scenario": "Додати сценарій",
+            "Enter a threshold or category for each condition.": "Введіть поріг або категорію для кожної умови.",
+            "Select Severity (S) before adding a scenario.": "Оберіть тяжкість (S) перед додаванням сценарію.",
+            "Select Probability (P) for a nonzero severity.": "Для ненульової тяжкості оберіть ймовірність (P).",
+            "Select a second parameter for a zero rating.": "Для оцінки 0 оберіть інший показник у полі можливого наслідку.",
+            "0 — No dependency": "0 — Не залежить",
+            "1 — Low": "1 — Низька",
+            "2 — Medium": "2 — Середня",
+            "3 — High": "3 — Висока",
+            "Low": "Низький",
+            "Medium": "Середній",
+            "High": "Високий",
+            "Not Assessed": "Не оцінено",
+            "Use colors": "Кольорова карта",
+            "Dependency map": "Карта залежностей",
+            "Rows show source scenarios. Columns show potentially affected parameters. A blank cell means the pair has not been assessed; 0 means no dependency was assigned.": "Рядки — вихідні сценарії, стовпці — потенційно залежні показники. Порожня клітинка означає, що пару не оцінено; 0 — залежність не встановлена.",
+            "Risk colors: gray — no dependency; green — low; amber — medium; red — high.": "Кольори ризиків: сірий — немає залежності; зелений — низький; помаранчевий — середній; червоний — високий.",
+            "Numeric results with inequality signs or 'below LOQ' are not automatically classified as compliant.": "Результати зі знаками нерівності або позначкою «нижче LOQ» автоматично не визнаються відповідними.",
+            "Remove scenario": "Видалити сценарій",
+            "Select scenario to remove": "Оберіть сценарій для видалення",
+            "Remove selected": "Видалити обраний",
+        }
 
+        def tr(label):
+            return ukrainian.get(label, label) if language == "Українська" else label
 
+        st.header(tr("Specification Compliance Analysis"))
+        uploaded_file = st.file_uploader(
+            tr("Upload experimental data"), type=["csv"], key="spec_csv"
+        )
 
+        if uploaded_file is not None:
+            # Read UTF-8 and legacy Windows-1251 CSV files.
+            file_bytes = uploaded_file.getvalue()
+            df = None
+            for encoding in ("utf-8-sig", "cp1251"):
+                try:
+                    df = pd.read_csv(
+                        BytesIO(file_bytes), sep=";", decimal=",", encoding=encoding
+                    )
+                    break
+                except UnicodeDecodeError:
+                    continue
+                except (pd.errors.ParserError, pd.errors.EmptyDataError):
+                    break
 
+            if df is None:
+                st.error(tr("Unable to read the CSV file. Check its encoding and structure."))
+                st.stop()
 
+            st.dataframe(df, width="stretch", hide_index=True)
 
+            parameter_col = st.selectbox(
+                tr("Select parameter column"),
+                df.columns,
+                index=None,
+                placeholder=tr("Select a parameter"),
+                key="spec_parameter_column",
+            )
+            criteria_col = st.selectbox(
+                tr("Select acceptance criteria column"),
+                df.columns,
+                index=None,
+                placeholder=tr("Select a column"),
+                key="spec_criteria_column",
+            )
+            result_col = st.selectbox(
+                tr("Select result column"),
+                df.columns,
+                index=None,
+                placeholder=tr("Select a result"),
+                key="spec_result_column",
+            )
 
+            number_pattern = r"[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
+            unit_pattern = (
+                r"(?:mmol/l|ммоль/л|mg/ml|мг/мл|mg/l|мг/л|"
+                r"g/l|г/л|ppm|ppb|mg|мг|g|г|%)"
+            )
+            limit_operators = {
+                "upper": ("не більше", "not more than", "nmt", "≤", "<="),
+                "lower": ("не менше", "not less than", "nlt", "≥", ">="),
+            }
 
-                    
+            def canonical_category(value):
+                if pd.isna(value):
+                    return ""
+                category = re.sub(r"\s+", " ", str(value).strip().casefold())
+                synonyms = {
+                    "не виявлено": "not detected",
+                    "not detected": "not detected",
+                    "nd": "not detected",
+                    "безбарвний": "colorless",
+                    "безбарвна": "colorless",
+                    "безбарвне": "colorless",
+                    "colorless": "colorless",
+                    "colourless": "colorless",
+                    "забарвлений": "colored",
+                    "забарвлена": "colored",
+                    "coloured": "colored",
+                    "colored": "colored",
+                }
+                return synonyms.get(category, category)
+
+            def extract_unit(value):
+                # Match a unit only after a numeric value, not inside other words.
+                found = re.search(
+                    rf"{number_pattern}\s*(?P<unit>{unit_pattern})(?!\w)",
+                    value,
+                    flags=re.IGNORECASE,
+                )
+                return found.group("unit").lower() if found else None
+
+            def parse_criterion(limit):
+                if pd.isna(limit) or not str(limit).strip():
+                    return {"type": "Missing criterion"}
+
+                text = str(limit).strip().lower()
+                numbers = re.findall(number_pattern, text)
+                values = [float(number.replace(",", ".")) for number in numbers]
+                unit = extract_unit(text)
+
+                if not values:
+                    return {"type": "Categorical", "value": canonical_category(limit)}
+
+                if len(values) == 1 and any(op in text for op in limit_operators["upper"]):
+                    return {"type": "Upper limit", "upper": values[0], "unit": unit}
+
+                if len(values) == 1 and any(op in text for op in limit_operators["lower"]):
+                    return {"type": "Lower limit", "lower": values[0], "unit": unit}
+
+                # An ordinary hyphen between numbers is a range separator,
+                # not a minus sign before the second number.
+                range_match = re.fullmatch(
+                    rf"(?:ph\s*)?(?P<lower>{number_pattern})\s*"
+                    rf"(?:-|–|—|до|to)\s*"
+                    rf"(?P<upper>{number_pattern})\s*(?:{unit_pattern})?",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+                if range_match:
+                    lower = float(range_match.group("lower").replace(",", "."))
+                    upper = float(range_match.group("upper").replace(",", "."))
+                    if lower > upper:
+                        return {"type": "Other criterion"}
+                    return {
+                        "type": "Numeric range",
+                        "lower": lower,
+                        "upper": upper,
+                        "unit": unit,
+                    }
+
+                # A single number without an operator is ambiguous.
+                return {"type": "Other criterion"}
+
+            def parse_result(result):
+                if pd.isna(result):
+                    return None
+
+                text = str(result).strip()
+                numeric = re.fullmatch(
+                    rf"(?P<number>{number_pattern})\s*(?P<unit>{unit_pattern})?",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+                if numeric is None:
+                    return None
+
+                return {
+                    "value": float(numeric.group("number").replace(",", ".")),
+                    "unit": numeric.group("unit").lower() if numeric.group("unit") else None,
+                }
+
+            def check_compliance(criterion, result):
+                criterion_type = criterion["type"]
+
+                if criterion_type == "Categorical":
+                    category = canonical_category(result)
+                    if not category:
+                        return "Not evaluated"
+                    return "Pass" if category == criterion["value"] else "Fail"
+
+                if criterion_type not in ("Upper limit", "Lower limit", "Numeric range"):
+                    return "Not evaluated"
+
+                parsed = parse_result(result)
+                if parsed is None:
+                    return "Not evaluated"
+
+                # Do not compare values stated in explicitly different units.
+                if criterion.get("unit") and parsed["unit"] and criterion["unit"] != parsed["unit"]:
+                    return "Not evaluated"
+
+                value = parsed["value"]
+                if criterion_type == "Upper limit":
+                    return "Pass" if value <= criterion["upper"] else "Fail"
+                if criterion_type == "Lower limit":
+                    return "Pass" if value >= criterion["lower"] else "Fail"
+                return "Pass" if criterion["lower"] <= value <= criterion["upper"] else "Fail"
+
+            def read_risk_condition(label, parameters, widget_key):
+                st.markdown(f"**{label}**")
+                parameter_field, operator_field, value_field = st.columns(3)
+
+                parameter = parameter_field.selectbox(
+                    tr("Parameter"), parameters, key=f"{widget_key}_parameter"
+                )
+                operator = operator_field.selectbox(
+                    tr("Operator"), [">", "≥", "<", "≤", "="],
+                    key=f"{widget_key}_operator",
+                )
+
+                unit = ""
+                if operator == "=":
+                    value = value_field.text_input(
+                        tr("Category"), key=f"{widget_key}_category"
+                    ).strip()
+                else:
+                    value = value_field.number_input(
+                        tr("Threshold"), value=None, step=0.1,
+                        key=f"{widget_key}_threshold",
+                    )
+                    unit = value_field.text_input(
+                        tr("Unit"), key=f"{widget_key}_unit"
+                    ).strip()
+
+                return {
+                    "parameter": parameter,
+                    "operator": operator,
+                    "value": value,
+                    "unit": unit,
+                }
+
+            def show_risk_rules(assessment_df):
+                st.subheader(tr("Risk Assessment"))
+
+                parameters = (
+                    assessment_df["Parameter"]
+                    .dropna()
+                    .astype(str)
+                    .str.strip()
+                    .unique()
+                    .tolist()
+                )
+                parameters = [p for p in parameters if p]
+                if not parameters:
+                    st.info(tr("No parameters found in the specification assessment."))
+                    return pd.DataFrame()
+
+                # Preserve the original session-state key for existing scenarios.
+                dataset_id = sha256(
+                    assessment_df.to_csv(index=False).encode("utf-8")
+                ).hexdigest()
+                key = f"risk_rules_en_{dataset_id}"
+                rules = st.session_state.setdefault(key, [])
+
+                def format_condition(condition):
+                    value = condition["value"]
+                    if value is None or value == "":
+                        return condition["parameter"]
+                    if isinstance(value, (int, float)):
+                        value = f"{value:g}"
+                    return (
+                        f'{condition["parameter"]} {condition["operator"]} '
+                        f'{value} {condition["unit"]}'
+                    ).strip()
+
+                risk_matrix = {
+                    1: {1: "Low", 2: "Low", 3: "Medium"},
+                    2: {1: "Low", 2: "Medium", 3: "High"},
+                    3: {1: "High", 2: "High", 3: "High"},
+                }
+                ratings = {
+                    0: tr("0 — No dependency"),
+                    1: tr("1 — Low"),
+                    2: tr("2 — Medium"),
+                    3: tr("3 — High"),
+                }
+                level_labels = {
+                    "No impact": tr("0 — No dependency"),
+                    "Low": tr("Low"),
+                    "Medium": tr("Medium"),
+                    "High": tr("High"),
+                    "Not Assessed": tr("Not Assessed"),
+                }
+                level_colors = {
+                    level_labels["No impact"]: "background-color: #E5E7EB; color: #374151",
+                    level_labels["Low"]: "background-color: #DCFCE7; color: #166534",
+                    level_labels["Medium"]: "background-color: #FFEDD5; color: #9A3412",
+                    level_labels["High"]: "background-color: #FECACA; color: #991B1B",
+                    level_labels["Not Assessed"]: "background-color: #F3F4F6; color: #6B7280",
+                }
+
+                with st.expander(tr("Add a Risk Scenario"), expanded=True):
+                    scenario = read_risk_condition(
+                        tr("Scenario Condition"), parameters, f"{key}_scenario"
+                    )
+                    consequence = None
+                    if st.checkbox(
+                        tr("Add a Potential Consequence"),
+                        key=f"{key}_has_consequence",
+                    ):
+                        consequence = read_risk_condition(
+                            tr("Potential Consequence"), parameters,
+                            f"{key}_consequence",
+                        )
+
+                    severity_field, probability_field = st.columns(2)
+                    severity = severity_field.selectbox(
+                        tr("Severity (S)"), [0, 1, 2, 3],
+                        index=None, format_func=ratings.get,
+                        placeholder=tr("Select a rating"),
+                        key=f"{key}_severity",
+                    )
+                    probability = probability_field.selectbox(
+                        tr("Probability (P)"), [1, 2, 3],
+                        index=None, format_func=ratings.get,
+                        placeholder=tr("Select a rating"),
+                        disabled=(severity == 0),
+                        key=f"{key}_probability",
+                    )
+                    rationale = st.text_area(
+                        tr("Rationale for the threshold, consequence, and ratings"),
+                        key=f"{key}_rationale",
+                    ).strip()
+
+                    if st.button(tr("Add Scenario"), key=f"{key}_add"):
+                        conditions = [scenario] + ([consequence] if consequence else [])
+                        if any(c["value"] is None or c["value"] == "" for c in conditions):
+                            st.warning(tr("Enter a threshold or category for each condition."))
+                        elif severity is None:
+                            st.warning(tr("Select Severity (S) before adding a scenario."))
+                        elif severity == 0 and (
+                            consequence is None or
+                            consequence["parameter"] == scenario["parameter"]
+                        ):
+                            st.warning(tr("Select a second parameter for a zero rating."))
+                        elif severity != 0 and probability is None:
+                            st.warning(tr("Select Probability (P) for a nonzero severity."))
+                        else:
+                            risk_level = (
+                                "No impact" if severity == 0
+                                else risk_matrix[severity][probability]
+                            )
+                            rules.append({
+                                "Scenario": format_condition(scenario),
+                                "Potential Consequence": (
+                                    format_condition(consequence) if consequence else ""
+                                ),
+                                "Severity (S)": severity,
+                                "Probability (P)": None if severity == 0 else probability,
+                                "Risk Level": risk_level,
+                                "Rationale": rationale,
+                                "scenario_condition": scenario.copy(),
+                                "consequence_condition": consequence.copy() if consequence else None,
+                            })
+
+                risk_assessment = pd.DataFrame(rules)
+                if risk_assessment.empty:
+                    return risk_assessment
+
+                use_colors = st.checkbox(
+                    tr("Use colors"), value=True, key=f"{key}_colors"
+                )
+
+                # Work with a presentation copy: keep numeric original scores intact.
+                display_df = risk_assessment.drop(
+                    columns=["scenario_condition", "consequence_condition"]
+                ).copy()
+                for col in ("Severity (S)", "Probability (P)"):
+                    display_df[col] = display_df[col].apply(
+                        lambda value: "—" if pd.isna(value) else str(int(value))
+                    )
+                display_df["Risk Level"] = display_df["Risk Level"].map(level_labels)
+                display_df["Rationale"] = (
+                    display_df["Rationale"].fillna("").replace("", "—")
+                )
+                display_df = display_df.rename(columns=tr)
+
+                risk_styler = display_df.style
+                if use_colors:
+                    risk_styler = risk_styler.map(
+                        lambda value: level_colors.get(value, ""),
+                        subset=[tr("Risk Level")],
+                    )
+
+                st.dataframe(
+                    risk_styler,
+                    width="stretch",
+                    hide_index=True,
+                    row_height=52,
+                    column_config={
+                        tr("Scenario"): st.column_config.TextColumn(tr("Scenario"), width="large"),
+                        tr("Potential Consequence"): st.column_config.TextColumn(tr("Potential Consequence"), width="large"),
+                        tr("Severity (S)"): st.column_config.TextColumn(tr("Severity (S)"), width="small"),
+                        tr("Probability (P)"): st.column_config.TextColumn(tr("Probability (P)"), width="small"),
+                        tr("Risk Level"): st.column_config.TextColumn(tr("Risk Level"), width="medium"),
+                        tr("Rationale"): st.column_config.TextColumn(tr("Rationale"), width="large"),
+                    },
+                )
+                st.caption(tr("Risk colors: gray — no dependency; green — low; amber — medium; red — high."))
+
+                # Optional removal without changing stored assessment logic.
+                with st.expander(tr("Remove scenario"), expanded=False):
+                    to_remove = st.selectbox(
+                        tr("Select scenario to remove"),
+                        options=list(range(len(rules))),
+                        format_func=lambda index: f"{index + 1}. {rules[index]['Scenario']}",
+                        key=f"{key}_remove_index",
+                    )
+                    if st.button(tr("Remove selected"), key=f"{key}_remove"):
+                        rules.pop(to_remove)
+                        st.rerun()
+
+                # Each rule occupies its own row. Blank != assigned zero.
+                target_parameters = list(dict.fromkeys(
+                    rule["consequence_condition"]["parameter"]
+                    for rule in rules
+                    if rule.get("consequence_condition")
+                ))
+                if target_parameters:
+                    dependency_rows = []
+                    for idx, rule in enumerate(rules, start=1):
+                        if not rule.get("consequence_condition"):
+                            continue
+                        row = {tr("Scenario"): f"{idx}. {rule['Scenario']}"}
+                        row.update({parameter: "" for parameter in target_parameters})
+                        target = rule["consequence_condition"]["parameter"]
+                        row[target] = level_labels[rule["Risk Level"]]
+                        dependency_rows.append(row)
+
+                    dependency_df = pd.DataFrame(dependency_rows)
+                    st.subheader(tr("Dependency map"))
+                    st.caption(tr(
+                        "Rows show source scenarios. Columns show potentially affected parameters. A blank cell means the pair has not been assessed; 0 means no dependency was assigned."
+                    ))
+
+                    dependency_style = dependency_df.style
+                    if use_colors:
+                        dependency_style = dependency_style.map(
+                            lambda value: level_colors.get(value, ""),
+                            subset=target_parameters,
+                        )
+                    dependency_columns = {
+                        tr("Scenario"): st.column_config.TextColumn(
+                            tr("Scenario"), width="large"
+                        )
+                    }
+                    dependency_columns.update({
+                        target: st.column_config.TextColumn(target, width="medium")
+                        for target in target_parameters
+                    })
+                    st.dataframe(
+                        dependency_style,
+                        width="stretch",
+                        hide_index=True,
+                        row_height=52,
+                        column_config=dependency_columns,
+                    )
+
+                return risk_assessment
+
+            if (
+                parameter_col is not None
+                and criteria_col is not None
+                and result_col is not None
+            ):
+                assessment_results = []
+                for parameter, limit, result in zip(
+                    df[parameter_col], df[criteria_col], df[result_col]
+                ):
+                    criterion = parse_criterion(limit)
+                    status = check_compliance(criterion, result)
+                    assessment_results.append({
+                        "Parameter": parameter,
+                        "Specification": limit,
+                        "Result": result,
+                        "Status": status,
+                    })
+
+                assessment_df = pd.DataFrame(assessment_results)
+                st.subheader(tr("Specification Compliance Assessment"))
+
+                status_colors = {
+                    tr("Pass"): "background-color: #DCFCE7; color: #166534",
+                    tr("Fail"): "background-color: #FEE2E2; color: #991B1B",
+                    tr("Not evaluated"): "background-color: #F3F4F6; color: #374151",
+                }
+                assessment_display = assessment_df.copy()
+                assessment_display["Status"] = assessment_display["Status"].map(tr)
+                assessment_display = assessment_display.rename(columns=tr)
+                assessment_style = assessment_display.style.map(
+                    lambda value: status_colors.get(value, ""),
+                    subset=[tr("Status")],
+                )
+                st.dataframe(
+                    assessment_style,
+                    width="stretch",
+                    hide_index=True,
+                    row_height=44,
+                    column_config={
+                        tr("Parameter"): st.column_config.TextColumn(tr("Parameter"), width="large"),
+                        tr("Specification"): st.column_config.TextColumn(tr("Specification"), width="medium"),
+                        tr("Result"): st.column_config.TextColumn(tr("Result"), width="medium"),
+                        tr("Status"): st.column_config.TextColumn(tr("Status"), width="medium"),
+                    },
+                )
+                st.caption(tr(
+                    "Numeric results with inequality signs or 'below LOQ' are not automatically classified as compliant."
+                ))
+
+                risk_assessment = show_risk_rules(assessment_df)
 
