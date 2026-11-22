@@ -12,8 +12,47 @@ png_buffer = BytesIO()
 from scipy.stats import pearsonr, spearmanr
 
 st.title("Pharma R&D Toolkit")
+
+
+
+st.warning(
+    "**Data Confidentiality Notice:** "
+    "The public version of this application is hosted on "
+    "Streamlit Community Cloud. Do not enter or upload "
+    "confidential, proprietary, or sensitive pharmaceutical "
+    "R&D data when using the public version. "
+    "For confidential data, use a locally deployed version "
+    "in accordance with your organization's information "
+    "security policies."
+)
+
+
+with st.expander("How to run the application locally"):
+    st.markdown("""
+    To process confidential data, use a local installation
+    of the application, subject to your organization's
+    information security requirements.
+
+    1. Download the application source code.
+    2. Install the required dependencies:
+       ```bash
+       pip install -r requirements.txt
+       ```
+    3. Start the application:
+       ```bash
+       streamlit run app.py
+       ```
+    4. Open http://localhost:8501 in your browser.
+
+    Replace `app.py` with the actual application filename.
+    """)
+
+
+
+
 mode_anal = st.radio(
     "Select section",['Formulation Calculations', 'Data Analysis'])
+
 if mode_anal == 'Formulation Calculations':
     mode = st.radio("Select option",
     ["Liquid Dosage Forms", "Solid Dosage Forms", "Batch Size Calculator", "API & Filler Correction"])
@@ -219,7 +258,7 @@ if mode_anal == 'Formulation Calculations':
                         "Type": new_row.get("Type"),
                         "mg/unit": None,
                         "% w/v": None,
-                        "mg/ml": new_row.get("mg"),
+                        "mg/ml": "mg/ml",
                         "Batch weight (g)": None}
 
                 df["mg/ml"] = pd.to_numeric(df["mg/ml"], errors="coerce")
@@ -283,30 +322,35 @@ if mode_anal == 'Formulation Calculations':
 
         if mode_calc in ["mg", "% w/w", "mg/ml"]:
             export_formulation = edited_formulation.copy()
-        
+
             if mode_calc == "mg/ml":
-                export_formulation = export_formulation.dropna( subset=["mg/ml"], how="all")
+                export_formulation = export_formulation.dropna(subset=["mg/ml"], how="all")
                 valid_total = not export_formulation.empty
             else:
-                export_formulation = export_formulation.dropna( subset=["mg", "%", "Batch weight"], how="all")
-            
+                export_formulation = export_formulation.dropna(subset=["mg", "%", "Batch weight"], how="all")
                 valid_total = (
-                not export_formulation.empty
-                and abs(export_formulation["%"].sum() - 100) <= 0.01)
+                    not export_formulation.empty
+                    and abs(export_formulation["%"].sum() - 100) <= 0.01)
+
             
-                cvs_data = export_formulation.to_csv(index=False)
-        
-                st.download_button( label="Download Formulation (CSV)", data=cvs_data, file_name="formulation.csv", mime="text/csv", disabled = not valid_total)
-        
-                with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
-                    export_formulation.to_excel(writer, sheet_name="Formulation", index=False)
-        
-                st.download_button( label="Download Formulation (excel)",
+            csv_data = export_formulation.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="Download Formulation (CSV)",
+                data=csv_data,
+                file_name="formulation.csv",
+                mime="text/csv",
+                disabled=not valid_total)
+
+            excel_buffer = BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                export_formulation.to_excel(writer, sheet_name="Formulation", index=False)
+
+            st.download_button(
+                label="Download Formulation (Excel)",
                 data=excel_buffer.getvalue(),
                 file_name="formulation.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                disabled = not valid_total)
-
+                disabled=not valid_total)
 
         if mode_calc == "Binder Solution Preparation (% w/w)":
             concentration = st.number_input("Enter the desired concantration (%) of solution:", min_value=0.001, max_value=100.000, value=None, key="concentration_input", disabled = st.session_state.get("solute_mass_input") is not None)
@@ -331,11 +375,41 @@ if mode_anal == 'Formulation Calculations':
     
         
     elif mode == "API & Filler Correction":
+        def salt_factor_input(key):
+            """Salt-to-base conversion factor. Returns 1.0 if not used."""
+            use_salt = st.checkbox(
+                "API is used as a salt (dose declared as base)",
+                key=f"{key}_use_salt",
+            )
+            if not use_salt:
+                return 1.0
+
+            col_salt, col_base = st.columns(2)
+            mw_salt = col_salt.number_input(
+                "MW of salt (g/mol):", min_value=0.01, value=None,
+                step=0.01, format="%.2f", key=f"{key}_mw_salt",
+            )
+            mw_base = col_base.number_input(
+                "MW of base (g/mol):", min_value=0.01, value=None,
+                step=0.01, format="%.2f", key=f"{key}_mw_base",
+            )
+            if mw_salt is None or mw_base is None:
+                st.info("Enter both molecular weights to apply the salt/base factor.")
+                return 1.0
+            if mw_salt < mw_base:
+                st.warning("MW of salt is usually greater than MW of base. Check the values.")
+
+            factor = mw_salt / mw_base
+            st.write(f"Salt/base conversion factor: {factor:.4f}")
+            return factor
         
         mode_of_prep = st.radio("Select form", ["Liquid Dosage Forms", "Solid Dosage Forms"])
         if mode_of_prep == "Solid Dosage Forms": 
             total_API_kg = st.number_input("Enter the initial API weight (kg):", min_value=0.01, value=1.0, step=0.1, key="total_API_kg")
-            assay = st.number_input( "Assay (%):", min_value=00.01,max_value=115.0, value=90.0)
+
+            salt_factor = salt_factor_input("solid")
+
+            assay = st.number_input("Assay (%):", min_value=0.01, max_value=115.0, value=90.0)
             moisture = st.number_input(
                 "Moisture (%):",
                 min_value=0.0,
@@ -344,25 +418,35 @@ if mode_anal == 'Formulation Calculations':
             assay_corrected = min(assay, 100)
             if assay > 100:
                 st.warning("Assay exceeds 100%. The calculation uses 100%.")
-            dry_basis = (total_API_kg * 100 * 100)/(assay_corrected * (100 - moisture))
-            st.write(f"API mass adjusted to 100% dry basis (kg): {dry_basis:.4f}")
+            dry_basis = (total_API_kg * salt_factor * 100 * 100) / (assay_corrected * (100 - moisture))
+            st.write(f"API mass to weigh (kg): {dry_basis:.4f}")
             filler_initial = st.number_input("Enter the initial filler weight (kg):", min_value=0.01, value=1.0, step=0.1, key="filler_initial")
             difference_API = dry_basis - total_API_kg
             filler_mass_adjustment = filler_initial - difference_API
+            
+            st.latex(r"""
+                m_{\mathrm{API}} =
+                \frac{m_{\mathrm{theoretical}} \times 100 \times 100}
+                {A \times (100-W)}
+            """)
+
+            if filler_mass_adjustment < 0:
+                st.error("Adjusted filler mass is negative: the API correction exceeds the filler amount.")
             st.write(f"Adjusted Filler Mass (kg): {filler_mass_adjustment:.4f}")
 
         elif mode_of_prep == "Liquid Dosage Forms":
-            concentration = st.number_input("API concentration (mg/mL):", min_value=0.0001, value=1.0, step= 0.0001, key="total_API")
+            concentration = st.number_input("API concentration, as base (mg/mL):", min_value=0.0001, value=1.0, step=0.0001, key="total_API")
+            salt_factor = salt_factor_input("liquid")
 
-            assay = st.number_input( "Assay (%):", min_value=00.01,max_value=115.0, value=90.0)
-            
-            assay_corrected = min(assay, 100) 
+            assay = st.number_input("Assay (%):", min_value=0.01, max_value=115.0, value=90.0)
 
-            volume = st.number_input("Enter the initial volume (ml):", min_value=0.0001, value=1.0, step= 0.0001, key="total_ml")
+            assay_corrected = min(assay, 100)
+
+            volume = st.number_input("Enter the initial volume (ml):", min_value=0.0001, value=1.0, step=0.0001, key="total_ml")
 
             assay_basis = st.selectbox(
                 "Assay calculation basis:",
-                ["Anhydrous basis", "As-is basis", "Dried basis"]
+                ["Anhydrous basis", "As-is basis"]
             )
 
             if assay_basis == "Anhydrous basis":
@@ -373,43 +457,35 @@ if mode_anal == 'Formulation Calculations':
                     value=1.5,
                     key="api_water"
                 )
-
-
-            elif assay_basis == "Dried basis":
-                correction_percent = st.number_input(
-                    "Loss on Drying (LOD, %):",
-                    min_value=0.0,
-                    max_value=99.99,
-                    value=1.5,
-                    key="api_lod"
-                )
-
+                st.latex(r"""
+                m_{\mathrm{API}} =
+                \frac{m_{\mathrm{theoretical}} \times 100 \times 100}
+                {A \times (100-W)}
+                """)
             else:
                 correction_percent = 0.0
+                st.latex(r"""
+                m_{\mathrm{API}} =
+                \frac{m_{\mathrm{theoretical}} \times 100}{A}
+                """)
 
-
-            # Theoretical API mass (g)
+            # Theoretical API mass as base (g)
             total_API_conc = concentration * volume / 1000
 
+            # Salt form mass (g)
+            salt_mass = total_API_conc * salt_factor
+
             # Assay correction
-            corrected_API_mass = total_API_conc * 100 / assay
+            corrected_API_mass = salt_mass * 100 / assay
 
             # Water content / LOD correction
             if assay_basis != "As-is basis":
                 corrected_API_mass *= 100 / (100 - correction_percent)
 
-               
-
-
-            st.write(
-                f"Theoretical API mass: {total_API_conc:.4f} g"
-            )
-
-            st.write(
-                f"Corrected API mass: {corrected_API_mass:.4f} g"
-            )
-
-
+            st.write(f"Theoretical API mass (as base): {total_API_conc:.4f} g")
+            if salt_factor != 1.0:
+                st.write(f"Theoretical mass of salt: {salt_mass:.4f} g")
+            st.write(f"Corrected API mass to weigh: {corrected_API_mass:.4f} g")
 
 
 
@@ -418,7 +494,18 @@ if mode_anal == 'Data Analysis':
     ['Descriptive Statistics', 'Specification Compliance Analysis'])
     if mode_data == "Descriptive Statistics":
         st.info("CSV must contain two header rows")
+
+        st.caption(
+            "Data privacy: When using the public cloud version, "
+            "upload only datasets approved for processing on "
+            "third-party services (e.g., synthetic or public data). "
+            "For confidential pharmaceutical R&D data, use an "
+            "approved local or private deployment."
+        )
+
+
         uploaded_file = st.file_uploader("Upload experimental data", type = ["csv"])
+
 
         analysis_mode = st.radio("Analysis mode", ["Single series", "Maltiple Series", "Relationship Analysis", "Correlation Matrix"])
         if uploaded_file is not None:
@@ -988,6 +1075,14 @@ if mode_anal == 'Data Analysis':
             return ukrainian.get(label, label) if language == "Українська" else label
 
         st.header(tr("Specification Compliance Analysis"))
+        st.caption(
+            "Data privacy: When using the public cloud version, "
+            "upload only datasets approved for processing on "
+            "third-party services (e.g., synthetic or public data). "
+            "For confidential pharmaceutical R&D data, use an "
+            "approved local or private deployment."
+        )
+
         uploaded_file = st.file_uploader(
             tr("Upload experimental data"), type=["csv"], key="spec_csv"
         )
