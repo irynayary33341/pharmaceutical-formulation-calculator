@@ -403,7 +403,7 @@ if mode_anal == 'Formulation Calculations':
             st.write(f"Salt/base conversion factor: {factor:.4f}")
             return factor
         
-        mode_of_prep = st.radio("Select form", ["Liquid Dosage Forms", "Solid Dosage Forms"])
+        mode_of_prep = st.radio("Select form", ["Liquid Dosage Forms", "Solid Dosage Forms", "Active Constituent Content Adjustment"])
         if mode_of_prep == "Solid Dosage Forms": 
             total_API_kg = st.number_input("Enter the initial API weight (kg):", min_value=0.01, value=1.0, step=0.1, key="total_API_kg")
 
@@ -487,6 +487,48 @@ if mode_anal == 'Formulation Calculations':
                 st.write(f"Theoretical mass of salt: {salt_mass:.4f} g")
             st.write(f"Corrected API mass to weigh: {corrected_API_mass:.4f} g")
 
+        elif mode_of_prep == "Active Constituent Content Adjustment":
+            API_kg = st.number_input("Nominal raw material mass (kg):", min_value=0.01, value=1.0, step=0.1, key="total_API_kg")
+
+            desired_per_API = st.number_input("Target constituent content (%):", min_value=0.01, value=1.0, step=0.1, key="desired_per_API")
+
+            assay = st.number_input("Assay (%):", min_value=0.01, max_value=115.0, value=90.0)
+
+            assay_basis = st.selectbox(
+                "Assay calculation basis:",
+                ["As-is basis", "Dry basis"]
+            )
+
+            if assay_basis == "As-is basis":
+                corrected_weight = (
+                    API_kg * desired_per_API
+                ) / assay
+
+                st.latex(r"""
+                    m_{\text{actual}} =
+                    \frac{m_{\text{nominal}} \times A_{\text{target}}}
+                    {A_{\text{CoA}}}
+                    """)
+
+            elif assay_basis == "Dry basis":
+                moisture = st.number_input(
+                    "Loss on drying (%):",
+                    min_value=0.0,
+                    max_value=99.99,
+                    value=1.5
+                )
+
+                st.latex(r"""
+                    m_{\text{actual}} =
+                    \frac{m_{\text{nominal}} \times A_{\text{target}} \times 100}
+                    {A_{\text{CoA}} \times (100-W)}
+                    """)
+
+                corrected_weight = (
+                    API_kg * desired_per_API * 100
+                ) / (assay * (100 - moisture))
+
+            st.write(f"API mass to weigh (kg): {corrected_weight:.4f}")
 
 
 if mode_anal == 'Data Analysis':
